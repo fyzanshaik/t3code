@@ -1,8 +1,13 @@
+import {
+  extractSettlementBlockedByNotes,
+  formatSettlementBlockedByNotes,
+} from "@t3tools/contracts";
 import type { ThreadMoveDestination } from "../threads/threadOrder";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { canSnooze, effectiveSnoozed } from "@t3tools/client-runtime/state/thread-settled";
 import * as Cause from "effect/Cause";
 import * as Haptics from "expo-haptics";
+import { useNavigation } from "@react-navigation/native";
 import { useCallback, useRef } from "react";
 import { Alert, Platform } from "react-native";
 
@@ -112,6 +117,7 @@ function actionFailureTitle(action: ThreadListAction): string {
 function useThreadActionExecutor(
   onCompleted?: (action: ThreadListAction, thread: EnvironmentThreadShell) => void,
 ) {
+  const navigation = useNavigation();
   const archiveMutation = useAtomCommand(threadEnvironment.archive, { reportFailure: false });
   const unarchiveMutation = useAtomCommand(threadEnvironment.unarchive, { reportFailure: false });
   const deleteMutation = useAtomCommand(threadEnvironment.delete, { reportFailure: false });
@@ -173,6 +179,26 @@ function useThreadActionExecutor(
           (result) => result._tag === "Success",
         );
         if (result._tag === "Failure") {
+          const blocked =
+            action === "settle"
+              ? extractSettlementBlockedByNotes(Cause.squash(result.cause))
+              : null;
+          if (blocked !== null) {
+            const { title, description } = formatSettlementBlockedByNotes(blocked);
+            Alert.alert(title, description, [
+              { text: "Cancel", style: "cancel" },
+              {
+                text: "Review notes",
+                onPress: () => {
+                  navigation.navigate("ThreadNotes", {
+                    environmentId: String(thread.environmentId),
+                    threadId: String(thread.id),
+                  });
+                },
+              },
+            ]);
+            return false;
+          }
           Alert.alert(actionFailureTitle(action), actionFailureMessage(action, result.cause));
           return false;
         }
@@ -190,6 +216,7 @@ function useThreadActionExecutor(
     [
       archiveMutation,
       deleteMutation,
+      navigation,
       onCompleted,
       settleMutation,
       unarchiveMutation,

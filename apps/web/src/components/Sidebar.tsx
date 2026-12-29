@@ -1,3 +1,4 @@
+import { extractSettlementBlockedByNotes } from "@t3tools/contracts";
 import { ThreadHoverCard, ThreadHoverCardPopup } from "./ThreadHoverCard";
 import { CollapsibleSectionHeader } from "./ui/collapsible-section-header";
 import { setThreadChangeRequestSnapshot } from "./ThreadStatusIndicators";
@@ -3248,13 +3249,15 @@ export default function Sidebar() {
             // Never navigate away from a thread that did not settle.
             if (!isAtomCommandInterrupted(result)) {
               const error = squashAtomCommandFailure(result);
-              toastManager.add(
-                stackedThreadToast({
-                  type: "error",
-                  title: "Failed to settle thread",
-                  description: error instanceof Error ? error.message : "An error occurred.",
-                }),
-              );
+              if (extractSettlementBlockedByNotes(error) === null) {
+                toastManager.add(
+                  stackedThreadToast({
+                    type: "error",
+                    title: "Failed to settle thread",
+                    description: error instanceof Error ? error.message : "An error occurred.",
+                  }),
+                );
+              }
             }
             return;
           }
@@ -3863,13 +3866,15 @@ export default function Sidebar() {
           setOptimisticDrop((current) => (current === drop ? null : current));
           if (!isAtomCommandInterrupted(result)) {
             const error = squashAtomCommandFailure(result);
-            toastManager.add(
-              stackedThreadToast({
-                type: "error",
-                title,
-                description: error instanceof Error ? error.message : "An error occurred.",
-              }),
-            );
+            if (extractSettlementBlockedByNotes(error) === null) {
+              toastManager.add(
+                stackedThreadToast({
+                  type: "error",
+                  title,
+                  description: error instanceof Error ? error.message : "An error occurred.",
+                }),
+              );
+            }
           }
           return false;
         };

@@ -6,6 +6,7 @@ import {
   type RunId,
   OrchestratorMcpFailure,
   type OrchestrationV2Command,
+  extractSettlementBlockedByNotes,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import { modelSelectionCommandType } from "@t3tools/shared/model";
@@ -297,7 +298,18 @@ export const ThreadToolkitHandlersLive = ThreadToolkit.toLayer({
         default:
           command = { ...common, type: `thread.${input.action}` };
       }
-      const result = yield* threads.dispatch(command).pipe(Effect.mapError(unavailable));
+      const result = yield* threads.dispatch(command).pipe(
+        Effect.mapError((error) => {
+          const blocked = extractSettlementBlockedByNotes(error);
+          if (blocked !== null) {
+            return new OrchestratorMcpFailure({
+              code: "pending_notes",
+              message: `Cannot settle thread: ${blocked.openTaskCount} open and ${blocked.needsReviewTaskCount} ready-to-verify task(s) remain in Notes.`,
+            });
+          }
+          return unavailable();
+        }),
+      );
       return { sequence: result.sequence };
     }),
 });

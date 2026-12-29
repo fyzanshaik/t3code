@@ -69,6 +69,7 @@ export const STATIC_KEYBINDING_COMMANDS = [
   "threadPanel.toggle",
   "rightPanel.toggleMaximized",
   "rightPanel.close",
+  "notes.toggle",
   "pullRequest.copyNumber",
   "diff.toggle",
   "preview.toggle",

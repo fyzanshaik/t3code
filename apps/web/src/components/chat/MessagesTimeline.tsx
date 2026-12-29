@@ -127,12 +127,14 @@ import {
   MessageCircleIcon,
   MousePointerClickIcon,
   PaintbrushIcon,
+  PinIcon,
   MinusIcon,
   Redo2Icon,
   Minimize2Icon,
   SearchIcon,
   SmartphoneIcon,
   SquarePenIcon,
+  StickyNoteIcon,
   TerminalIcon,
   Undo2Icon,
   HammerIcon,
@@ -146,6 +148,7 @@ import type {
   KnownComposerContextRecord,
 } from "@t3tools/contracts";
 import { Button, InlineButton } from "../ui/button";
+import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { useAssetUrlRefresh, useAssetUrls, useAssetUrlState } from "../../assets/assetUrls";
 import { MediaVideoPlayer } from "../media/MediaVideoPlayer";
 import { getVirtualizedScrollFadeClassName } from "../ui/scroll-area";
@@ -173,6 +176,7 @@ import { MessageCopyButton } from "./MessageCopyButton";
 import { PierreEntryIcon } from "./PierreEntryIcon";
 import { inferEntryKindFromPath } from "../../pierre-icons";
 import { AssistantSelectionToolbar } from "./AssistantSelectionToolbar";
+import { useMessageJumpTarget, type MessageJumpRequest } from "./useMessageJumpTarget";
 import type { AssistantCitationSourceAnchor } from "~/lib/assistantTextSelection";
 import {
   AssistantCitationSource,
@@ -325,6 +329,11 @@ interface TimelineRowSharedState {
   onWorktreeSetupWorkLocally: (() => void) | null;
   onOpenWorktreeSetupTerminal: ((terminalId: string) => void) | null;
   workGroupViewState: WorkGroupViewState;
+  highlightedMessageId: MessageId | null;
+  highlightedMessageKey: string | null;
+  pinnedMessageIds: ReadonlySet<MessageId> | null;
+  onTogglePinMessage: ((messageId: MessageId) => void) | null;
+  onSaveMessageToNotes: ((messageId: MessageId, text: string) => void) | null;
 }
 
 interface TimelineRowActivityState {
@@ -406,6 +415,10 @@ interface MessagesTimelineProps {
     citation: AssistantCitation,
     sourceAnchor: AssistantCitationSourceAnchor,
   ) => boolean;
+  messageJumpRequest?: MessageJumpRequest | null;
+  pinnedMessageIds?: ReadonlySet<MessageId> | null;
+  onTogglePinMessage?: (messageId: MessageId, label?: string) => void;
+  onSaveMessageToNotes?: (messageId: MessageId, text: string) => void;
   isWorking: boolean;
   /** The live work belongs to a runless root turn (a provider-native subagent). */
   runlessWorkActive?: boolean;
@@ -490,6 +503,10 @@ export const MessagesTimeline = memo(function MessagesTimeline({
   citationRequest = null,
   citationHistoryLoading = false,
   onCiteAssistantText,
+  messageJumpRequest = null,
+  pinnedMessageIds = null,
+  onTogglePinMessage,
+  onSaveMessageToNotes,
   isWorking,
   runlessWorkActive = false,
   activeTurnInProgress,
@@ -913,6 +930,15 @@ export const MessagesTimeline = memo(function MessagesTimeline({
   );
   // Re-measure the minimap gutter when the chat column changes width without a viewport resize.
   const chatWidth = useClientSettings((settings) => settings.chatWidth);
+  const effectiveLoadEarlier = useMemo<CitationHistoryPage | null>(() => {
+    if (loadEarlier) return loadEarlier;
+    if (!historyControls?.hasMoreHistory) return null;
+    return {
+      loading: historyControls.loading,
+      cursor: timelineEntries[0]?.id ?? null,
+      onLoadEarlier: historyControls.onLoadEarlier,
+    };
+  }, [historyControls, loadEarlier, timelineEntries]);
   const {
     target: readyCitationRequest,
     positioning: citationPositioning,
@@ -925,7 +951,18 @@ export const MessagesTimeline = memo(function MessagesTimeline({
     listRef,
     viewport: timelineViewportElement,
     historyLoading: citationHistoryLoading,
-    loadEarlier,
+    loadEarlier: effectiveLoadEarlier,
+    onExpandTurn: expandCitedRun,
+    onManualNavigation,
+  });
+  const { highlightedMessageId, highlightedMessageKey } = useMessageJumpTarget({
+    request: messageJumpRequest,
+    entries: timelineEntries,
+    rows,
+    listRef,
+    viewport: timelineViewportElement,
+    historyLoading: citationHistoryLoading,
+    loadEarlier: effectiveLoadEarlier,
     onExpandTurn: expandCitedRun,
     onManualNavigation,
   });
@@ -1164,6 +1201,11 @@ export const MessagesTimeline = memo(function MessagesTimeline({
       onWorktreeSetupWorkLocally: onWorktreeSetupWorkLocally ?? null,
       onOpenWorktreeSetupTerminal: onOpenWorktreeSetupTerminal ?? null,
       workGroupViewState,
+      highlightedMessageId,
+      highlightedMessageKey,
+      pinnedMessageIds,
+      onTogglePinMessage: onTogglePinMessage ?? null,
+      onSaveMessageToNotes: onSaveMessageToNotes ?? null,
     }),
     [
       readyCitationRequest,
@@ -1197,6 +1239,11 @@ export const MessagesTimeline = memo(function MessagesTimeline({
       onWorktreeSetupWorkLocally,
       onOpenWorktreeSetupTerminal,
       workGroupViewState,
+      highlightedMessageId,
+      highlightedMessageKey,
+      pinnedMessageIds,
+      onTogglePinMessage,
+      onSaveMessageToNotes,
     ],
   );
   const compactionAwaitingRow =
@@ -1314,6 +1361,13 @@ export const MessagesTimeline = memo(function MessagesTimeline({
               viewport={timelineViewportElement}
               threadRef={citationThreadRef}
               onCite={onCiteAssistantText}
+              pinnedMessageIds={pinnedMessageIds}
+              {...(onTogglePinMessage
+                ? {
+                    onTogglePinSelection: (messageId, selectedText) =>
+                      onTogglePinMessage(messageId, selectedText),
+                  }
+                : {})}
             />
           ) : null}
           <LegendList<MessagesTimelineRow>
@@ -2083,6 +2137,10 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
     ],
   );
 
+  const isHighlighted = ctx.highlightedMessageId === row.message.id;
+  const highlightKey = isHighlighted ? ctx.highlightedMessageKey : null;
+  const isPinned = ctx.pinnedMessageIds?.has(row.message.id) === true;
+
   return (
     <div className="group flex flex-col items-end gap-1">
       {userMessage.isAutomation ? (
@@ -2123,7 +2181,17 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
       {row.message.inputIntent && row.message.inputIntent !== "turn_start" ? (
         <UserMessageIntentMarker intent={row.message.inputIntent} />
       ) : null}
-      <div className="relative max-w-[80%] rounded-2xl bg-message p-3 text-message-foreground">
+      <div
+        data-message-jump-id={row.message.id}
+        className="relative max-w-[80%] rounded-2xl bg-message p-3 text-message-foreground"
+      >
+        {highlightKey ? (
+          <div
+            key={highlightKey}
+            aria-hidden="true"
+            className="t3-user-message-jump-highlight pointer-events-none absolute inset-0 rounded-2xl"
+          />
+        ) : null}
         <MessageAuthorHeading>You</MessageAuthorHeading>
         {(regularImages.length > 0 || userVideos.length > 0) && (
           <div className="mb-2 grid max-w-[210px] grid-cols-2 gap-2">
@@ -2257,6 +2325,26 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
             </TooltipPopup>
           </Tooltip>
           <div className="flex items-center gap-0.5">
+            {ctx.onTogglePinMessage || (ctx.onSaveMessageToNotes && resolvedContext.text) ? (
+              <MessageNotesActionMenu
+                isPinned={isPinned}
+                onTogglePin={
+                  ctx.onTogglePinMessage ? () => ctx.onTogglePinMessage?.(row.message.id) : null
+                }
+                onSaveToNotes={
+                  ctx.onSaveMessageToNotes && resolvedContext.text
+                    ? () =>
+                        ctx.onSaveMessageToNotes?.(
+                          row.message.id,
+                          replaceComposerContextReferences(
+                            resolvedContext.text,
+                            (reference) => reference.label,
+                          ),
+                        )
+                    : null
+                }
+              />
+            ) : null}
             {typeof revertTurnCount === "number" && (
               <RevertUserMessageButton turnCount={revertTurnCount} messageId={row.message.id} />
             )}
@@ -2472,10 +2560,19 @@ function AttemptFoldTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "at
 function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" }> }) {
   const ctx = use(TimelineRowCtx);
   const messageText = row.message.text || (row.message.streaming ? "" : "(empty response)");
+  const isHighlighted = ctx.highlightedMessageId === row.message.id;
+  const highlightKey = isHighlighted ? ctx.highlightedMessageKey : null;
 
   return (
     <>
-      <div className="relative min-w-0 px-1 py-0.5">
+      <div data-message-jump-id={row.message.id} className="relative min-w-0 px-2 py-0.5">
+        {highlightKey ? (
+          <div
+            key={highlightKey}
+            aria-hidden="true"
+            className="t3-message-jump-highlight pointer-events-none absolute inset-x-0 -inset-y-1.5 rounded-xl"
+          />
+        ) : null}
         <MessageAuthorHeading>T3 Code</MessageAuthorHeading>
         <AssistantCitationSource
           messageId={row.message.id}
@@ -2563,6 +2660,49 @@ function AssistantForkButton({
   );
 }
 
+function MessageNotesActionMenu(props: {
+  readonly isPinned: boolean;
+  readonly onTogglePin: (() => void) | null;
+  readonly onSaveToNotes: (() => void) | null;
+}) {
+  return (
+    <Menu>
+      <Tooltip>
+        <TooltipTrigger
+          render={
+            <MenuTrigger
+              render={
+                <Button
+                  size="icon-xs"
+                  variant={props.isPinned ? "secondary" : "ghost"}
+                  aria-label={props.isPinned ? "Pinned — Notes actions" : "Notes actions"}
+                />
+              }
+            />
+          }
+        >
+          {props.isPinned ? <PinIcon className="size-3" /> : <StickyNoteIcon className="size-3" />}
+        </TooltipTrigger>
+        <TooltipPopup side="top">{props.isPinned ? "Pinned · Notes" : "Notes"}</TooltipPopup>
+      </Tooltip>
+      <MenuPopup align="end">
+        {props.onTogglePin ? (
+          <MenuItem onClick={props.onTogglePin}>
+            <PinIcon className="size-3.5" />
+            {props.isPinned ? "Unpin message" : "Pin message"}
+          </MenuItem>
+        ) : null}
+        {props.onSaveToNotes ? (
+          <MenuItem onClick={props.onSaveToNotes}>
+            <StickyNoteIcon className="size-3.5" />
+            Save message to notes
+          </MenuItem>
+        ) : null}
+      </MenuPopup>
+    </Menu>
+  );
+}
+
 function AssistantMetaTimelineRow({
   row,
 }: {
@@ -2611,6 +2751,18 @@ function AssistantMessageMeta({
     >
       {projectedItem?.item.type === "assistant_message" ? (
         <AssistantForkButton projectedItem={projectedItem} />
+      ) : null}
+      {!message.streaming &&
+      (ctx.onTogglePinMessage || (ctx.onSaveMessageToNotes && message.text?.trim())) ? (
+        <MessageNotesActionMenu
+          isPinned={ctx.pinnedMessageIds?.has(message.id) === true}
+          onTogglePin={ctx.onTogglePinMessage ? () => ctx.onTogglePinMessage?.(message.id) : null}
+          onSaveToNotes={
+            ctx.onSaveMessageToNotes && message.text?.trim()
+              ? () => ctx.onSaveMessageToNotes?.(message.id, message.text ?? "")
+              : null
+          }
+        />
       ) : null}
       {projectedItem && projectedItem.item.status !== "completed" ? (
         <span className="rounded-full border border-border/70 px-1.5 py-0.5 font-mono text-3xs text-muted-foreground">

@@ -7,7 +7,11 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { canSnooze, effectiveSnoozed } from "@t3tools/client-runtime/state/thread-settled";
-import type { ScopedThreadRef, ThreadId } from "@t3tools/contracts";
+import {
+  extractSettlementBlockedByNotes,
+  type ScopedThreadRef,
+  type ThreadId,
+} from "@t3tools/contracts";
 import { useRouter } from "@tanstack/react-router";
 import { useCallback, useMemo } from "react";
 
@@ -211,9 +215,16 @@ export function useThreadActionMenu(input: {
             }
             return;
           }
-          case "settle":
-            await reportFailure("Failed to settle thread", () => settleThread(threadRef));
+          case "settle": {
+            const result = await settleThread(threadRef);
+            if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+              const error = squashAtomCommandFailure(result);
+              if (extractSettlementBlockedByNotes(error) === null) {
+                failureToast("Failed to settle thread", error);
+              }
+            }
             return;
+          }
           case "unsettle":
             await reportFailure("Failed to un-settle thread", () => unsettleThread(threadRef));
             return;

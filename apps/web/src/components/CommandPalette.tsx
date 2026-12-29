@@ -62,6 +62,7 @@ import {
   RotateCcwIcon,
   SettingsIcon,
   SquarePenIcon,
+  StickyNoteIcon,
   SunIcon,
   TextSearchIcon,
 } from "lucide-react";
@@ -1944,6 +1945,18 @@ function OpenCommandPaletteDialog(props: {
         openLinkPullRequestDialog(threadRef);
       },
     });
+    if (activeThreadServerConfig?.environment.capabilities.threadNotes === true) {
+      actionItems.push({
+        kind: "action",
+        value: "action:open-thread-notes",
+        searchTerms: ["notes", "tasks", "todo", "pins", "bookmarks", "checklist"],
+        title: "Open thread notes",
+        icon: <StickyNoteIcon className={ITEM_ICON_CLASS} />,
+        run: async () => {
+          useRightPanelStore.getState().open(threadRef, "notes");
+        },
+      });
+    }
     if (activeThreadServerConfig?.environment.capabilities.threadPullRequests === true) {
       actionItems.push({
         kind: "action",

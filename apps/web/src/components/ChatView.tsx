@@ -29,6 +29,20 @@ import {
 } from "@t3tools/shared/orchestrationV2ThreadError";
 import type { UsageLimitSourceSnapshots } from "@t3tools/contracts";
 import {
+  extractSettlementBlockedByNotes,
+  ThreadNoteId,
+  ThreadNotesError,
+} from "@t3tools/contracts";
+import { ThreadNotesPanel, type ThreadNoteMessagePreview } from "./notes/ThreadNotesPanel";
+import type { MessageJumpRequest } from "./chat/useMessageJumpTarget";
+import {
+  useThreadNotesItems,
+  useThreadNotesMutations,
+  useThreadNotesSummary,
+} from "../state/threadNotes";
+
+const isThreadNotesError = Schema.is(ThreadNotesError);
+import {
   collectProviderUsageLimits,
   hasProviderUsageLimits,
   isUsageLimitsCommand,
@@ -5034,6 +5048,240 @@ export default function ChatView(props: ChatViewProps) {
     if (!activeThreadRef || !activeProject) return;
     useRightPanelStore.getState().open(activeThreadRef, "files");
   }, [activeProject, activeThreadRef]);
+  const supportsThreadNotes = serverConfig?.environment.capabilities.threadNotes === true;
+  const notesSurfaceAvailable = isServerThread && supportsThreadNotes;
+  const addNotesSurface = useCallback(() => {
+    if (!activeThreadRef || !notesSurfaceAvailable) return;
+    useRightPanelStore.getState().open(activeThreadRef, "notes");
+  }, [activeThreadRef, notesSurfaceAvailable]);
+  const onToggleNotes = useCallback(() => {
+    if (!activeThreadRef || !notesSurfaceAvailable) return;
+    const store = useRightPanelStore.getState();
+    if (selectActiveRightPanel(store.byThreadKey, activeThreadRef) === "notes") {
+      store.close(activeThreadRef);
+    } else {
+      store.open(activeThreadRef, "notes");
+    }
+  }, [activeThreadRef, notesSurfaceAvailable]);
+  const [scopedMessageJump, setScopedMessageJump] = useState<{
+    readonly threadKey: string;
+    readonly request: MessageJumpRequest;
+  } | null>(null);
+  const messageJumpRequest =
+    scopedMessageJump !== null && scopedMessageJump.threadKey === activeThreadKey
+      ? scopedMessageJump.request
+      : null;
+  const handleJumpToMessage = useCallback(
+    (messageId: MessageId) => {
+      if (!activeThreadKey) return;
+      setScopedMessageJump({
+        threadKey: activeThreadKey,
+        request: { messageId, key: randomUUID() },
+      });
+    },
+    [activeThreadKey],
+  );
+  const { listNotes, createNote, deleteNote } = useThreadNotesMutations();
+  const isNotesPanelOpen =
+    notesSurfaceAvailable && rightPanelOpen && renderedRightPanelSurface?.kind === "notes";
+  const { summary: activeNotesSummary } = useThreadNotesSummary(
+    activeThreadRef?.environmentId,
+    activeThreadRef?.threadId,
+    notesSurfaceAvailable && !isNotesPanelOpen,
+  );
+  const { items: activeNotesItems } = useThreadNotesItems(
+    activeThreadRef?.environmentId,
+    activeThreadRef?.threadId,
+    isNotesPanelOpen,
+  );
+  const pinnedMessageIds = useMemo(() => {
+    if (!notesSurfaceAvailable) return null;
+    const ids = new Set<MessageId>();
+    if (isNotesPanelOpen) {
+      for (const item of activeNotesItems) {
+        if (item.kind === "pin") ids.add(item.sourceMessageId);
+      }
+    } else {
+      for (const messageId of activeNotesSummary.pinnedMessageIds ?? []) {
+        ids.add(messageId);
+      }
+    }
+    return ids.size > 0 ? ids : null;
+  }, [
+    activeNotesItems,
+    activeNotesSummary.pinnedMessageIds,
+    isNotesPanelOpen,
+    notesSurfaceAvailable,
+  ]);
+  const notesMessagePreviewsById = useMemo(() => {
+    const map = new Map<MessageId, ThreadNoteMessagePreview>();
+    if (!isNotesPanelOpen) return map;
+    displayedTimeline.entries.forEach((entry, index) => {
+      if (entry.kind !== "message") return;
+      if (entry.message.role !== "user" && entry.message.role !== "assistant") return;
+      map.set(entry.message.id, {
+        role: entry.message.role,
+        preview: entry.message.text ?? "",
+        orderIndex: index,
+      });
+    });
+    return map;
+  }, [displayedTimeline.entries, isNotesPanelOpen]);
+  const handleSaveNoteSnippet = useCallback(
+    async (sourceMessageId: MessageId, text: string) => {
+      if (!activeThreadRef || !notesSurfaceAvailable) return;
+      const trimmed = text.trim();
+      if (!trimmed) return;
+      const result = await createNote({
+        environmentId: activeThreadRef.environmentId,
+        input: {
+          threadId: activeThreadRef.threadId,
+          id: ThreadNoteId.make(randomUUID()),
+          kind: "note",
+          body: trimmed,
+          sourceMessageId,
+        },
+      });
+      if (result._tag === "Success") {
+        toastManager.add({
+          type: "success",
+          title: "Saved to notes",
+          timeout: 2_000,
+        });
+      } else if (!isAtomCommandInterrupted(result)) {
+        const error = squashAtomCommandFailure(result);
+        toastManager.add(
+          stackedThreadToast({
+            type: "error",
+            title: "Failed to save note",
+            description: error instanceof Error ? error.message : String(error),
+          }),
+        );
+      }
+    },
+    [activeThreadRef, createNote, notesSurfaceAvailable],
+  );
+  const handleTogglePinMessage = useCallback(
+    async (messageId: MessageId, label?: string) => {
+      if (!activeThreadRef || !notesSurfaceAvailable) return;
+      const existingFromLive = activeNotesItems.find(
+        (item) => item.kind === "pin" && item.sourceMessageId === messageId,
+      );
+      const wasPinned = existingFromLive !== undefined || pinnedMessageIds?.has(messageId) === true;
+
+      if (wasPinned) {
+        let targetPin = existingFromLive;
+        if (!targetPin) {
+          const listed = await listNotes({
+            environmentId: activeThreadRef.environmentId,
+            input: { threadId: activeThreadRef.threadId },
+          });
+          if (listed._tag !== "Success") {
+            if (!isAtomCommandInterrupted(listed)) {
+              const err = squashAtomCommandFailure(listed);
+              toastManager.add(
+                stackedThreadToast({
+                  type: "error",
+                  title: "Failed to unpin message",
+                  description: err instanceof Error ? err.message : String(err),
+                }),
+              );
+            }
+            return;
+          }
+          targetPin = listed.value.items.find(
+            (item) => item.kind === "pin" && item.sourceMessageId === messageId,
+          );
+          if (!targetPin) {
+            // Already unpinned on another client; never fall through to re-create.
+            return;
+          }
+        }
+        const deleted = await deleteNote({
+          environmentId: activeThreadRef.environmentId,
+          input: {
+            threadId: activeThreadRef.threadId,
+            id: targetPin.id,
+            expectedRevision: targetPin.revision,
+          },
+        });
+        if (deleted._tag === "Success") {
+          toastManager.add({
+            type: "info",
+            title: "Unpinned message",
+            timeout: 2_000,
+          });
+        } else if (!isAtomCommandInterrupted(deleted)) {
+          const err = squashAtomCommandFailure(deleted);
+          toastManager.add(
+            stackedThreadToast({
+              type: "error",
+              title: "Failed to unpin message",
+              description: err instanceof Error ? err.message : String(err),
+            }),
+          );
+        }
+        return;
+      }
+
+      const trimmedLabel = label?.trim().replace(/\s+/g, " ");
+      const pinLabel =
+        trimmedLabel && trimmedLabel.length > 0 ? trimmedLabel.slice(0, 140) : undefined;
+      const created = await createNote({
+        environmentId: activeThreadRef.environmentId,
+        input: {
+          threadId: activeThreadRef.threadId,
+          id: ThreadNoteId.make(randomUUID()),
+          kind: "pin",
+          sourceMessageId: messageId,
+          ...(pinLabel ? { body: pinLabel } : {}),
+        },
+      });
+      if (created._tag === "Success") {
+        toastManager.add({
+          type: "success",
+          title: "Pinned to notes",
+          timeout: 2_000,
+        });
+        return;
+      }
+      if (isAtomCommandInterrupted(created)) return;
+      const squashed = squashAtomCommandFailure(created);
+      if (isThreadNotesError(squashed) && squashed.code === "duplicate_pin") {
+        toastManager.add({
+          type: "info",
+          title: "Already pinned",
+          timeout: 2_000,
+        });
+        return;
+      }
+      toastManager.add(
+        stackedThreadToast({
+          type: "error",
+          title: "Failed to pin message",
+          description: squashed instanceof Error ? squashed.message : String(squashed),
+        }),
+      );
+    },
+    [
+      activeNotesItems,
+      activeThreadRef,
+      createNote,
+      deleteNote,
+      listNotes,
+      notesSurfaceAvailable,
+      pinnedMessageIds,
+    ],
+  );
+  const handleSendNoteToChat = useCallback(
+    (text: string) => {
+      const existing = promptRef.current;
+      const nextPrompt = existing.trim().length > 0 ? `${existing.trimEnd()}\n\n${text}` : text;
+      setComposerDraftPrompt(composerDraftTarget, nextPrompt);
+      scheduleComposerFocus();
+    },
+    [composerDraftTarget, scheduleComposerFocus, setComposerDraftPrompt],
+  );
   const supportsThreadPullRequests =
     serverConfig?.environment.capabilities.threadPullRequests === true;
   const visiblePullRequests = visibleThreadPullRequests(
@@ -7403,6 +7651,7 @@ export default function ChatView(props: ChatViewProps) {
         void settleThread(activeThreadRef).then((result) => {
           if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) return;
           const error = squashAtomCommandFailure(result);
+          if (extractSettlementBlockedByNotes(error) !== null) return;
           toastManager.add(
             stackedThreadToast({
               type: "error",
@@ -7527,6 +7776,13 @@ export default function ChatView(props: ChatViewProps) {
         return;
       }
 
+      if (command === "notes.toggle") {
+        event.preventDefault();
+        event.stopPropagation();
+        onToggleNotes();
+        return;
+      }
+
       if (command === "modelPicker.toggle") {
         event.preventDefault();
         event.stopPropagation();
@@ -7624,6 +7880,7 @@ export default function ChatView(props: ChatViewProps) {
     isServerThread,
     onInterrupt,
     onToggleDiff,
+    onToggleNotes,
     pinThread,
     settleThread,
     supportsPinning,
@@ -10356,6 +10613,17 @@ export default function ChatView(props: ChatViewProps) {
       />
     ) : renderedRightPanelSurface?.kind === "pull-requests" && activeThreadRef ? (
       <ThreadPullRequestsPanel threadRef={activeThreadRef} />
+    ) : renderedRightPanelSurface?.kind === "notes" && activeThreadRef ? (
+      <ThreadNotesPanel
+        key={activeThreadKey}
+        environmentId={activeThreadRef.environmentId}
+        threadId={activeThreadRef.threadId}
+        isSettled={activeThreadSettled}
+        messagePreviewsById={notesMessagePreviewsById}
+        onJumpToMessage={handleJumpToMessage}
+        onSendToChat={handleSendNoteToChat}
+        onUnsettleThread={handleUnsettleActiveThread}
+      />
     ) : renderedRightPanelSurface?.kind === "device" ? (
       <Suspense fallback={null}>
         <DevicePanel
@@ -10458,6 +10726,7 @@ export default function ChatView(props: ChatViewProps) {
       : {}),
     onComposerFocusRequest: scheduleComposerFocus,
     ...(isServerThread && isGitRepo ? { onOpenChanges: openChangesFromThreadPanel } : {}),
+    ...(notesSurfaceAvailable ? { onOpenNotes: addNotesSurface } : {}),
     versionMismatch:
       showVersionMismatchBanner && versionMismatch
         ? {
@@ -10674,9 +10943,17 @@ export default function ChatView(props: ChatViewProps) {
               <MessagesTimeline
                 citationRequest={paintOnlyDisplayedTimeline ? null : citationRequest}
                 citationHistoryLoading={threadDetailLoading}
+                messageJumpRequest={paintOnlyDisplayedTimeline ? null : messageJumpRequest}
+                pinnedMessageIds={paintOnlyDisplayedTimeline ? null : pinnedMessageIds}
                 {...(!paintOnlyDisplayedTimeline
                   ? {
                       onCiteAssistantText: citeAssistantText,
+                      ...(notesSurfaceAvailable
+                        ? {
+                            onTogglePinMessage: handleTogglePinMessage,
+                            onSaveMessageToNotes: handleSaveNoteSnippet,
+                          }
+                        : {}),
                       ...(activeProject ? { onRunShellCommand: runShellCommand } : {}),
                     }
                   : {})}
@@ -11218,6 +11495,7 @@ export default function ChatView(props: ChatViewProps) {
           onAddTerminal={addTerminalSurface}
           onAddDiff={addDiffSurface}
           onAddFiles={addFilesSurface}
+          onAddNotes={addNotesSurface}
           onAddPullRequest={addPullRequestSurface}
           onAddPullRequests={addPullRequestsSurface}
           onAddDevice={addDeviceSurface}
@@ -11225,6 +11503,7 @@ export default function ChatView(props: ChatViewProps) {
           terminalAvailable={activeProject !== null}
           diffAvailable={isServerThread && isGitRepo}
           filesAvailable={activeProject !== null}
+          notesAvailable={notesSurfaceAvailable}
           pullRequestAvailable={pullRequestSurfaceAvailable}
           pullRequestsAvailable={pullRequestsSurfaceAvailable}
           deviceAvailable={activeThreadRef !== null}
@@ -11273,6 +11552,7 @@ export default function ChatView(props: ChatViewProps) {
             onAddTerminal={addTerminalSurface}
             onAddDiff={addDiffSurface}
             onAddFiles={addFilesSurface}
+            onAddNotes={addNotesSurface}
             onAddPullRequest={addPullRequestSurface}
             onAddPullRequests={addPullRequestsSurface}
             onAddDevice={addDeviceSurface}
@@ -11280,6 +11560,7 @@ export default function ChatView(props: ChatViewProps) {
             terminalAvailable={activeProject !== null}
             diffAvailable={isServerThread && isGitRepo}
             filesAvailable={activeProject !== null}
+            notesAvailable={notesSurfaceAvailable}
             pullRequestAvailable={pullRequestSurfaceAvailable}
             pullRequestsAvailable={pullRequestsSurfaceAvailable}
             deviceAvailable={activeThreadRef !== null}

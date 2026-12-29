@@ -1,4 +1,5 @@
 import {
+  EMPTY_THREAD_NOTES_SUMMARY,
   type EnvironmentId,
   type ServerConfig,
   type ServerConfigStreamEvent,
@@ -6,6 +7,9 @@ import {
   type ServerLifecycleStreamReadyEvent,
   type ServerSelfUpdateProgressEvent,
   type ServerSelfUpdateResult,
+  type ThreadNote,
+  type ThreadNotesStreamItem,
+  type ThreadNotesSummary,
   WS_METHODS,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
@@ -56,6 +60,36 @@ import {
 
 // Exported server state includes this type in its inferred public return type.
 export type { ServerConfigProjection } from "./serverConfigProjection.ts";
+
+export interface ThreadNotesLiveState {
+  readonly items: ReadonlyArray<ThreadNote>;
+  readonly summary: ThreadNotesSummary;
+}
+
+function applyThreadNotesStreamItem(
+  state: ThreadNotesLiveState,
+  event: ThreadNotesStreamItem,
+): ThreadNotesLiveState {
+  switch (event.type) {
+    case "snapshot":
+      return { items: event.items, summary: event.summary };
+    case "upsert": {
+      const index = state.items.findIndex((item) => item.id === event.item.id);
+      const items =
+        index >= 0
+          ? state.items.map((item, i) => (i === index ? event.item : item))
+          : [...state.items, event.item];
+      return { items, summary: event.summary };
+    }
+    case "delete":
+      return {
+        items: state.items.filter((item) => item.id !== event.id),
+        summary: event.summary,
+      };
+    case "summary":
+      return { items: state.items, summary: event.summary };
+  }
+}
 
 export type ServerUpdateStage = "downloading" | "installing" | "resuming";
 
@@ -1076,6 +1110,27 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:scheduled-tasks:live",
       tag: WS_METHODS.scheduledTasksSubscribe,
     }),
+    /** Lightweight summary counts for Thread Details without transferring note bodies. */
+    threadNotesSummaryLive: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
+      label: "environment-data:server:thread-notes:summary",
+      tag: WS_METHODS.threadNotesSubscribe,
+      idleTtlMs: 5_000,
+      transform: (stream) => stream.pipe(Stream.map((event) => event.summary)),
+    }),
+    /** Full per-thread Notes list folded from snapshot + item upserts/deletes. */
+    threadNotesItemsLive: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
+      label: "environment-data:server:thread-notes:items",
+      tag: WS_METHODS.threadNotesSubscribe,
+      idleTtlMs: 5_000,
+      transform: (stream) =>
+        stream.pipe(
+          Stream.scan<ThreadNotesLiveState, ThreadNotesStreamItem>(
+            { items: [], summary: EMPTY_THREAD_NOTES_SUMMARY },
+            applyThreadNotesStreamItem,
+          ),
+          Stream.drop(1),
+        ),
+    }),
     // A cold transcript scan is measured in seconds, so keep the result around
     // long enough that switching windows or re-rendering does not rescan.
     usageSummary: createEnvironmentRpcQueryAtomFamily(runtime, {
@@ -1279,6 +1334,22 @@ export function createServerEnvironmentAtoms<R, E>(
     runScheduledTaskNow: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:scheduled-task:run-now",
       tag: WS_METHODS.scheduledTasksRunNow,
+    }),
+    listThreadNotes: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:thread-notes:list",
+      tag: WS_METHODS.threadNotesList,
+    }),
+    createThreadNote: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:thread-notes:create",
+      tag: WS_METHODS.threadNotesCreate,
+    }),
+    updateThreadNote: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:thread-notes:update",
+      tag: WS_METHODS.threadNotesUpdate,
+    }),
+    deleteThreadNote: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:thread-notes:delete",
+      tag: WS_METHODS.threadNotesDelete,
     }),
     refreshUsageRates: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:refresh-usage-rates",

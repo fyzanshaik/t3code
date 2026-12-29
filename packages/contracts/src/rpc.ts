@@ -315,6 +315,18 @@ import {
   ScheduledTaskMutationResult,
 } from "./scheduledTask.ts";
 import {
+  ThreadNoteCreateInput,
+  ThreadNoteDeleteInput,
+  ThreadNoteDeleteResult,
+  ThreadNoteMutationResult,
+  ThreadNoteUpdateInput,
+  ThreadNotesError,
+  ThreadNotesListInput,
+  ThreadNotesListResult,
+  ThreadNotesStreamItem,
+  ThreadNotesSubscribeInput,
+} from "./threadNotes.ts";
+import {
   ProjectCloneActionInput,
   ProjectCloneActionResult,
   ProjectCloneListEvent,
@@ -473,6 +485,13 @@ export const WS_METHODS = {
   scheduledTasksSetEnabled: "scheduledTasks.setEnabled",
   scheduledTasksDelete: "scheduledTasks.delete",
   scheduledTasksRunNow: "scheduledTasks.runNow",
+
+  // Thread notes
+  threadNotesList: "threadNotes.list",
+  threadNotesSubscribe: "threadNotes.subscribe",
+  threadNotesCreate: "threadNotes.create",
+  threadNotesUpdate: "threadNotes.update",
+  threadNotesDelete: "threadNotes.delete",
 
   // Cloud environment methods
   cloudGetRelayClientStatus: "cloud.getRelayClientStatus",
@@ -1661,6 +1680,37 @@ const WsScheduledTasksRunNowRpc = Rpc.make(WS_METHODS.scheduledTasksRunNow, {
   error: Schema.Union([ScheduledTaskError, EnvironmentAuthorizationError]),
 });
 
+const WsThreadNotesListRpc = Rpc.make(WS_METHODS.threadNotesList, {
+  payload: ThreadNotesListInput,
+  success: ThreadNotesListResult,
+  error: Schema.Union([ThreadNotesError, EnvironmentAuthorizationError]),
+});
+
+const WsThreadNotesSubscribeRpc = Rpc.make(WS_METHODS.threadNotesSubscribe, {
+  payload: ThreadNotesSubscribeInput,
+  success: ThreadNotesStreamItem,
+  error: Schema.Union([ThreadNotesError, EnvironmentAuthorizationError]),
+  stream: true,
+});
+
+const WsThreadNotesCreateRpc = Rpc.make(WS_METHODS.threadNotesCreate, {
+  payload: ThreadNoteCreateInput,
+  success: ThreadNoteMutationResult,
+  error: Schema.Union([ThreadNotesError, EnvironmentAuthorizationError]),
+});
+
+const WsThreadNotesUpdateRpc = Rpc.make(WS_METHODS.threadNotesUpdate, {
+  payload: ThreadNoteUpdateInput,
+  success: ThreadNoteMutationResult,
+  error: Schema.Union([ThreadNotesError, EnvironmentAuthorizationError]),
+});
+
+const WsThreadNotesDeleteRpc = Rpc.make(WS_METHODS.threadNotesDelete, {
+  payload: ThreadNoteDeleteInput,
+  success: ThreadNoteDeleteResult,
+  error: Schema.Union([ThreadNotesError, EnvironmentAuthorizationError]),
+});
+
 const WsSubscribeAuthAccessRpc = Rpc.make(WS_METHODS.subscribeAuthAccess, {
   payload: Schema.Struct({}),
   success: AuthAccessStreamEvent,
@@ -1736,6 +1786,11 @@ export const WsRpcGroup = RpcGroup.make(
   WsScheduledTasksSetEnabledRpc,
   WsScheduledTasksDeleteRpc,
   WsScheduledTasksRunNowRpc,
+  WsThreadNotesListRpc,
+  WsThreadNotesSubscribeRpc,
+  WsThreadNotesCreateRpc,
+  WsThreadNotesUpdateRpc,
+  WsThreadNotesDeleteRpc,
   WsServerReportClientActivityRpc,
   WsServerReportHostPowerStateRpc,
   WsServerGetBackgroundPolicyRpc,

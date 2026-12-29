@@ -13,7 +13,9 @@ import {
   resolveQuickAction,
 } from "@t3tools/client-runtime/state/vcs";
 import { useNavigation } from "@react-navigation/native";
+import { useAtomValue } from "@effect/atom-react";
 import { NativeHeaderToolbar } from "../../native/StackHeader";
+import { environmentServerConfigsAtom } from "../../state/server";
 import { useCallback, useMemo } from "react";
 import { Alert } from "react-native";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
@@ -219,6 +221,18 @@ function useThreadGitControlModel(props: ThreadGitMenuProps) {
     });
   }, [environmentId, props.onOpenFilesInspector, navigation, threadId]);
 
+  const serverConfigs = useAtomValue(environmentServerConfigsAtom);
+  const supportsThreadNotes =
+    serverConfigs.get(EnvironmentId.make(String(environmentId)))?.environment.capabilities
+      .threadNotes === true;
+
+  const openNotes = useCallback(() => {
+    navigation.navigate("ThreadNotes", {
+      environmentId: String(environmentId),
+      threadId: String(threadId),
+    });
+  }, [environmentId, navigation, threadId]);
+
   const openReview = useCallback(() => {
     navigation.navigate("ThreadReview", {
       environmentId: EnvironmentId.make(String(environmentId)),
@@ -241,6 +255,8 @@ function useThreadGitControlModel(props: ThreadGitMenuProps) {
     currentBranchLabel,
     isRepo,
     openFiles,
+    openNotes,
+    supportsThreadNotes,
     openGitInspector,
     openReview,
     quickAction,
@@ -348,6 +364,17 @@ function useThreadGitHeaderActionItems(props: ThreadGitControlsProps): ThreadGit
               onPress: (): void => void model.runQuickAction(),
               type: "action",
             },
+            ...(model.supportsThreadNotes
+              ? [
+                  {
+                    description: "Saved notes, tasks, and pinned messages",
+                    icon: { name: "note.text" as const, type: "sfSymbol" as const },
+                    label: "Notes",
+                    onPress: model.openNotes,
+                    type: "action" as const,
+                  },
+                ]
+              : []),
             {
               description: "Turn diffs and worktree changes",
               disabled: !model.isRepo,
@@ -553,6 +580,17 @@ function threadGitMenuDefinition(
           void model.runQuickAction();
         },
       },
+      ...(model.supportsThreadNotes
+        ? [
+            {
+              id: "thread-notes",
+              title: "Notes",
+              icon: "note.text" as const,
+              subtitle: "Saved notes, tasks, and pinned messages",
+              onPress: model.openNotes,
+            },
+          ]
+        : []),
       {
         id: "git-review",
         title: "Review changes",

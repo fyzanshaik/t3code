@@ -7,7 +7,13 @@ import {
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { canSnooze, threadWokeAt } from "@t3tools/client-runtime/state/thread-settled";
 import { threadRuntimeCanArchive } from "@t3tools/client-runtime/state/models";
-import { EnvironmentId, type ScopedThreadRef, ThreadId } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  extractSettlementBlockedByNotes,
+  formatSettlementBlockedByNotes,
+  type ScopedThreadRef,
+  ThreadId,
+} from "@t3tools/contracts";
 import { resolveWorktreeCleanup } from "@t3tools/shared/projectSettings";
 import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
@@ -41,6 +47,7 @@ import {
   readThreadShells,
 } from "../state/entities";
 import { useUiStateStore } from "../uiStateStore";
+import { useRightPanelStore } from "../rightPanelStore";
 import { useTerminalUiStateStore } from "../terminalUiStateStore";
 import { buildThreadRouteParams, resolveThreadRouteRef } from "../threadRoutes";
 import { formatWorktreePathForDisplay, getOrphanedWorktreePathForThread } from "../worktreeCleanup";
@@ -755,6 +762,27 @@ export function useThreadActions() {
       });
       if (result._tag !== "Success") {
         action.finish();
+        const blocked = extractSettlementBlockedByNotes(squashAtomCommandFailure(result));
+        if (blocked !== null) {
+          const { title, description } = formatSettlementBlockedByNotes(blocked);
+          toastManager.add(
+            stackedThreadToast({
+              type: "warning",
+              title,
+              description,
+              actionProps: {
+                children: "Review notes",
+                onClick: () => {
+                  useRightPanelStore.getState().open(target, "notes");
+                  void router.navigate({
+                    to: "/$environmentId/$threadId",
+                    params: buildThreadRouteParams(target),
+                  });
+                },
+              },
+            }),
+          );
+        }
         return result;
       }
       if (wokeAt !== null) {
@@ -789,6 +817,7 @@ export function useThreadActions() {
       markThreadVisited,
       pinThread,
       resolveThreadTarget,
+      router,
       settleThreadMutation,
       snoozeThreadMutation,
       unsettleThread,

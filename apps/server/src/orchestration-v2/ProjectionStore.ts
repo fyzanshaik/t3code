@@ -30,6 +30,7 @@ import type {
   RunAttemptId,
   RuntimeRequestId,
   MessageId,
+  ThreadNotesPendingCounts,
 } from "@t3tools/contracts";
 import {
   OrchestrationV2AppThreadJson as OrchestrationV2AppThreadJsonSchema,
@@ -446,6 +447,9 @@ export interface ProjectionStoreV2Shape {
     ReadonlyArray<ThreadId>,
     ProjectionStoreV2Error
   >;
+  readonly getPendingNoteTaskCounts: (
+    threadId: ThreadId,
+  ) => Effect.Effect<ThreadNotesPendingCounts, ProjectionStoreV2Error>;
   readonly getThreadSnapshot: (threadId: ThreadId) => Effect.Effect<
     {
       readonly schemaVersion: number;
@@ -5073,6 +5077,12 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                 SELECT 1 FROM orchestration_v2_projection_runtime_requests request
                 WHERE request.thread_id = t.thread_id AND request.status = 'pending'
               )
+              AND NOT EXISTS (
+                SELECT 1 FROM thread_notes note
+                WHERE note.thread_id = t.thread_id
+                  AND note.kind = 'task'
+                  AND note.status != 'done'
+              )
             ORDER BY t.updated_at ASC, t.thread_id ASC
           `;
             if (rows.length === 0) return [];
@@ -5478,6 +5488,28 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
       getLimitRecoveryCandidates,
       getRecoveryThreadIds,
       getUnreadableThreadIds,
+      getPendingNoteTaskCounts: (threadId) =>
+        sql<{ readonly open_count: number; readonly needs_review_count: number }>`
+          SELECT
+            COALESCE(SUM(CASE WHEN status = 'open' THEN 1 ELSE 0 END), 0) AS open_count,
+            COALESCE(SUM(CASE WHEN status = 'needs_review' THEN 1 ELSE 0 END), 0) AS needs_review_count
+          FROM thread_notes
+          WHERE thread_id = ${threadId}
+            AND kind = 'task'
+            AND status != 'done'
+        `.pipe(
+          Effect.map((rows) => ({
+            openTaskCount: Number(rows[0]?.open_count ?? 0),
+            needsReviewTaskCount: Number(rows[0]?.needs_review_count ?? 0),
+          })),
+          Effect.mapError(
+            (cause) =>
+              new ProjectionStoreReadError({
+                threadId,
+                cause,
+              }),
+          ),
+        ),
       getThreadSnapshot,
       getThreadSnapshotWindow,
       getTimelinePage,
@@ -6007,6 +6039,7 @@ export const layerMemory: Layer.Layer<ProjectionStoreV2> = Layer.effect(
             ),
           ),
       getRuntimeRecoveryProjection: (threadId) => service.getThreadProjection(threadId),
+      getPendingNoteTaskCounts: () => Effect.succeed({ openTaskCount: 0, needsReviewTaskCount: 0 }),
       getThreadSnapshot: (threadId) =>
         service.getThreadProjection(threadId).pipe(
           Effect.flatMap((projection) =>

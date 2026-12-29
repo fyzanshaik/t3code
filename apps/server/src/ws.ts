@@ -1,4 +1,7 @@
-import { OrchestrationDispatchCommandError } from "@t3tools/contracts";
+import {
+  extractSettlementBlockedByNotes,
+  OrchestrationDispatchCommandError,
+} from "@t3tools/contracts";
 import * as Crypto from "effect/Crypto";
 import * as Orchestrator from "./orchestration-v2/Orchestrator.ts";
 import * as NodeCrypto from "node:crypto";
@@ -119,6 +122,7 @@ import * as ThreadLaunchService from "./orchestration-v2/ThreadLaunchService.ts"
 import * as ThreadMessageIntake from "./orchestration-v2/ThreadMessageIntake.ts";
 import * as IdAllocator from "./orchestration-v2/IdAllocator.ts";
 import * as ScheduledTasks from "./scheduledTasks/ScheduledTaskService.ts";
+import * as ThreadNotes from "./notes/ThreadNotesService.ts";
 import {
   archivedShellStreamItemFromThreadShell,
   buildActiveShellSnapshot,
@@ -1211,6 +1215,7 @@ const makeWsRpcLayer = (
       const threadLaunch = yield* ThreadLaunchService.ThreadLaunchService;
       const providerSessionManager = yield* ProviderSessionManager.ProviderSessionManagerV2;
       const scheduledTasks = yield* ScheduledTasks.ScheduledTaskService;
+      const threadNotes = yield* ThreadNotes.ThreadNotesService;
       const pullRequests = yield* PullRequestService.PullRequestService;
       const pullRequestSync = yield* PullRequestSyncReactor.PullRequestSyncReactor;
       const deviceService = yield* DeviceService.DeviceService;
@@ -1848,11 +1853,13 @@ const makeWsRpcLayer = (
                 Effect.map((result) => ({ sequence: result.sequence })),
                 Effect.mapError((cause) => {
                   const detail = userFacingDispatchErrorMessage(cause);
+                  const settlementBlockedByNotes = extractSettlementBlockedByNotes(cause);
                   return new OrchestrationV2DispatchCommandError({
                     commandId: command.commandId,
                     commandType: command.type,
                     message: detail ?? "Failed to dispatch orchestration V2 command",
                     ...(detail === undefined ? {} : { detail }),
+                    ...(settlementBlockedByNotes === null ? {} : { settlementBlockedByNotes }),
                     cause,
                   });
                 }),
@@ -2096,6 +2103,33 @@ const makeWsRpcLayer = (
           observeRpcEffect(WS_METHODS.scheduledTasksRunNow, scheduledTasks.runNow(input), {
             "rpc.aggregate": "scheduledTasks",
             "scheduled_task.id": input.id,
+          }),
+        [WS_METHODS.threadNotesList]: (input) =>
+          observeRpcEffect(WS_METHODS.threadNotesList, threadNotes.list(input.threadId), {
+            "rpc.aggregate": "threadNotes",
+            "thread_notes.thread_id": input.threadId,
+          }),
+        [WS_METHODS.threadNotesSubscribe]: (input) =>
+          observeRpcStream(WS_METHODS.threadNotesSubscribe, threadNotes.subscribe(input), {
+            "rpc.aggregate": "threadNotes",
+            "thread_notes.thread_id": input.threadId,
+          }),
+        [WS_METHODS.threadNotesCreate]: (input) =>
+          observeRpcEffect(WS_METHODS.threadNotesCreate, threadNotes.createForUser(input), {
+            "rpc.aggregate": "threadNotes",
+            "thread_notes.thread_id": input.threadId,
+          }),
+        [WS_METHODS.threadNotesUpdate]: (input) =>
+          observeRpcEffect(WS_METHODS.threadNotesUpdate, threadNotes.updateForUser(input), {
+            "rpc.aggregate": "threadNotes",
+            "thread_notes.thread_id": input.threadId,
+            "thread_notes.id": input.id,
+          }),
+        [WS_METHODS.threadNotesDelete]: (input) =>
+          observeRpcEffect(WS_METHODS.threadNotesDelete, threadNotes.deleteForUser(input), {
+            "rpc.aggregate": "threadNotes",
+            "thread_notes.thread_id": input.threadId,
+            "thread_notes.id": input.id,
           }),
         [WS_METHODS.serverProbe]: (_input) =>
           observeRpcEffect(WS_METHODS.serverProbe, Effect.succeed({}), {

@@ -32,6 +32,7 @@ import {
   TurnItemId,
 } from "./baseSchemas.ts";
 import { ChatAttachment } from "./chatAttachment.ts";
+import { ThreadNotesPendingCounts } from "./threadNotes.ts";
 import {
   OrchestrationGetFullThreadDiffInput,
   OrchestrationGetFullThreadDiffResult,
@@ -3178,6 +3179,7 @@ export class OrchestrationV2DispatchCommandError extends Schema.TaggedError<Orch
     commandType: Schema.String,
     message: Schema.String,
     detail: Schema.optional(Schema.String),
+    settlementBlockedByNotes: Schema.optional(ThreadNotesPendingCounts),
     cause: Schema.optional(Schema.Defect()),
   },
 ) {}

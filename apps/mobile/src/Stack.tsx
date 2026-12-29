@@ -34,6 +34,7 @@ import { ConnectOnboardingRouteScreen } from "./features/cloud/ConnectOnboarding
 import { useConnectOnboardingNavigation } from "./features/cloud/connectOnboardingNavigation";
 import { AttachmentFileScreen } from "./features/files/AttachmentFileScreen";
 import { ThreadFilesTreeScreen, ThreadFileScreen } from "./features/files/ThreadFilesRouteScreen";
+import { ThreadNotesRouteScreen } from "./features/notes/ThreadNotesRouteScreen";
 import { AdaptiveWorkspaceLayout } from "./features/layout/AdaptiveWorkspaceLayout";
 import {
   HardwareKeyboardCommandOverlay,
@@ -727,6 +728,14 @@ const RootStackConfig = createNativeStackNavigator({
       options: {
         ...GLASS_HEADER_OPTIONS,
         title: "Files",
+      },
+    }),
+    ThreadNotes: createNativeStackScreen({
+      screen: ThreadNotesRouteScreen,
+      linking: `${THREAD_LINKING_PREFIX}/notes`,
+      options: {
+        ...GLASS_HEADER_OPTIONS,
+        title: "Notes",
       },
     }),
     ThreadFile: createNativeStackScreen({

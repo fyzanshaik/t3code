@@ -21,6 +21,7 @@ import {
   type OrchestrationV2ServerCommand,
   type ThreadPullRequestLink,
   type ThreadPullRequestWatch,
+  ThreadNotesPendingCounts,
   type OrchestrationV2AppThread,
   type OrchestrationV2ContextHandoff,
   type OrchestrationV2ContextSourcePoint,
@@ -122,6 +123,7 @@ export class OrchestratorDispatchError extends Schema.TaggedError<OrchestratorDi
     commandId: CommandId,
     commandType: Schema.String,
     cause: Schema.optional(Schema.Defect()),
+    settlementBlockedByNotes: Schema.optional(ThreadNotesPendingCounts),
   },
 ) {
   override get message(): string {
@@ -2487,6 +2489,26 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           commandId: command.commandId,
           commandType: command.type,
           cause: `Thread ${command.threadId} has active or blocked work and cannot be settled.`,
+        });
+      }
+
+      const pendingNotes = yield* projectionStore
+        .getPendingNoteTaskCounts(command.threadId)
+        .pipe(mapDispatchError(command));
+      const totalPendingNoteTasks = pendingNotes.openTaskCount + pendingNotes.needsReviewTaskCount;
+      if (totalPendingNoteTasks > 0) {
+        const parts: string[] = [];
+        if (pendingNotes.openTaskCount > 0) {
+          parts.push(`${pendingNotes.openTaskCount} open`);
+        }
+        if (pendingNotes.needsReviewTaskCount > 0) {
+          parts.push(`${pendingNotes.needsReviewTaskCount} ready to verify`);
+        }
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          settlementBlockedByNotes: pendingNotes,
+          cause: `${totalPendingNoteTasks} task${totalPendingNoteTasks === 1 ? "" : "s"} still need attention in Notes (${parts.join(" · ")}).`,
         });
       }
 
