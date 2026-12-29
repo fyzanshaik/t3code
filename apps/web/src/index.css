@@ -607,44 +607,6 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   initial-value: 0;
 }
 
-@keyframes t3-jump-overlay-fade {
-  0% {
-    opacity: 0;
-  }
-  10% {
-    opacity: 1;
-  }
-  72% {
-    opacity: 0.9;
-  }
-  100% {
-    opacity: 0;
-  }
-}
-
-.t3-message-jump-highlight {
-  background-color: color-mix(in oklab, var(--primary) 15%, transparent);
-  box-shadow:
-    inset 3px 0 0 color-mix(in oklab, var(--primary) 85%, transparent),
-    inset 0 0 0 1px color-mix(in oklab, var(--primary) 26%, transparent);
-  animation: t3-jump-overlay-fade 2.4s ease-out both;
-}
-
-.t3-user-message-jump-highlight {
-  box-shadow:
-    0 0 0 3px color-mix(in oklab, var(--primary) 22%, transparent),
-    inset 0 0 0 1.5px color-mix(in oklab, var(--primary) 78%, transparent);
-  animation: t3-jump-overlay-fade 2.4s ease-out both;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .t3-message-jump-highlight,
-  .t3-user-message-jump-highlight {
-    animation: none;
-    opacity: 1;
-  }
-}
-
 @layer base {
   ::highlight(t3-assistant-citation) {
     background-color: color-mix(

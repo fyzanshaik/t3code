@@ -329,8 +329,6 @@ interface TimelineRowSharedState {
   onWorktreeSetupWorkLocally: (() => void) | null;
   onOpenWorktreeSetupTerminal: ((terminalId: string) => void) | null;
   workGroupViewState: WorkGroupViewState;
-  highlightedMessageId: MessageId | null;
-  highlightedMessageKey: string | null;
   pinnedMessageIds: ReadonlySet<MessageId> | null;
   onTogglePinMessage: ((messageId: MessageId) => void) | null;
   onSaveMessageToNotes: ((messageId: MessageId, text: string) => void) | null;
@@ -955,7 +953,7 @@ export const MessagesTimeline = memo(function MessagesTimeline({
     onExpandTurn: expandCitedRun,
     onManualNavigation,
   });
-  const { highlightedMessageId, highlightedMessageKey } = useMessageJumpTarget({
+  useMessageJumpTarget({
     request: messageJumpRequest,
     entries: timelineEntries,
     rows,
@@ -1201,8 +1199,6 @@ export const MessagesTimeline = memo(function MessagesTimeline({
       onWorktreeSetupWorkLocally: onWorktreeSetupWorkLocally ?? null,
       onOpenWorktreeSetupTerminal: onOpenWorktreeSetupTerminal ?? null,
       workGroupViewState,
-      highlightedMessageId,
-      highlightedMessageKey,
       pinnedMessageIds,
       onTogglePinMessage: onTogglePinMessage ?? null,
       onSaveMessageToNotes: onSaveMessageToNotes ?? null,
@@ -1239,8 +1235,6 @@ export const MessagesTimeline = memo(function MessagesTimeline({
       onWorktreeSetupWorkLocally,
       onOpenWorktreeSetupTerminal,
       workGroupViewState,
-      highlightedMessageId,
-      highlightedMessageKey,
       pinnedMessageIds,
       onTogglePinMessage,
       onSaveMessageToNotes,
@@ -2137,8 +2131,6 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
     ],
   );
 
-  const isHighlighted = ctx.highlightedMessageId === row.message.id;
-  const highlightKey = isHighlighted ? ctx.highlightedMessageKey : null;
   const isPinned = ctx.pinnedMessageIds?.has(row.message.id) === true;
 
   return (
@@ -2185,13 +2177,6 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
         data-message-jump-id={row.message.id}
         className="relative max-w-[80%] rounded-2xl bg-message p-3 text-message-foreground"
       >
-        {highlightKey ? (
-          <div
-            key={highlightKey}
-            aria-hidden="true"
-            className="t3-user-message-jump-highlight pointer-events-none absolute inset-0 rounded-2xl"
-          />
-        ) : null}
         <MessageAuthorHeading>You</MessageAuthorHeading>
         {(regularImages.length > 0 || userVideos.length > 0) && (
           <div className="mb-2 grid max-w-[210px] grid-cols-2 gap-2">
@@ -2560,19 +2545,10 @@ function AttemptFoldTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "at
 function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" }> }) {
   const ctx = use(TimelineRowCtx);
   const messageText = row.message.text || (row.message.streaming ? "" : "(empty response)");
-  const isHighlighted = ctx.highlightedMessageId === row.message.id;
-  const highlightKey = isHighlighted ? ctx.highlightedMessageKey : null;
 
   return (
     <>
-      <div data-message-jump-id={row.message.id} className="relative min-w-0 px-2 py-0.5">
-        {highlightKey ? (
-          <div
-            key={highlightKey}
-            aria-hidden="true"
-            className="t3-message-jump-highlight pointer-events-none absolute inset-x-0 -inset-y-1.5 rounded-xl"
-          />
-        ) : null}
+      <div data-message-jump-id={row.message.id} className="relative min-w-0 px-1 py-0.5">
         <MessageAuthorHeading>T3 Code</MessageAuthorHeading>
         <AssistantCitationSource
           messageId={row.message.id}

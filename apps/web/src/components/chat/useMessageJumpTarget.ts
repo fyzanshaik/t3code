@@ -1,6 +1,6 @@
 import type { LegendListRef } from "@legendapp/list/react";
 import type { MessageId, RunId } from "@t3tools/contracts";
-import { useEffect, useRef, useState, type RefObject } from "react";
+import { useEffect, useRef, type RefObject } from "react";
 
 import type { TimelineEntry } from "../../session-logic";
 import { toastManager } from "../ui/toast";
@@ -13,7 +13,6 @@ export interface MessageJumpRequest {
 }
 
 const MAX_HISTORY_PAGES = 30;
-const HIGHLIGHT_DURATION_MS = 2_400;
 const TARGET_TOP_OFFSET_PX = 96;
 const MAX_WAIT_FOR_TARGET_MS = 700;
 
@@ -43,9 +42,8 @@ function findScrollContainer(viewport: HTMLElement): HTMLElement | null {
 }
 
 /**
- * Scroll the virtualized timeline to any user or assistant message,
- * paging older history and expanding collapsed runs when needed, then
- * align its top cleanly below the header before starting the highlight.
+ * Scroll the virtualized timeline cleanly to any user or assistant message,
+ * paging older history and expanding collapsed runs when needed.
  */
 export function useMessageJumpTarget({
   request,
@@ -68,10 +66,6 @@ export function useMessageJumpTarget({
   onExpandTurn: (runId: RunId) => void;
   onManualNavigation: () => void;
 }) {
-  const [highlightedTarget, setHighlightedTarget] = useState<{
-    readonly messageId: MessageId;
-    readonly key: string;
-  } | null>(null);
   const stateRef = useRef<{
     key: string;
     messageId: MessageId;
@@ -176,9 +170,8 @@ export function useMessageJumpTarget({
     }
 
     const startedAt = performance.now();
-    let adjustedTop = false;
 
-    const settleAndHighlight = () => {
+    const alignTarget = () => {
       active.rafId = null;
       if (active.dismissed || stateRef.current?.key !== active.key) return;
       const targetEl = findJumpTargetElement(viewport, active.messageId);
@@ -186,7 +179,7 @@ export function useMessageJumpTarget({
 
       if (!targetEl) {
         if (elapsed < MAX_WAIT_FOR_TARGET_MS) {
-          active.rafId = window.requestAnimationFrame(settleAndHighlight);
+          active.rafId = window.requestAnimationFrame(alignTarget);
           return;
         }
         active.done = true;
@@ -195,37 +188,24 @@ export function useMessageJumpTarget({
       }
 
       const scroller = findScrollContainer(viewport);
-      if (scroller && !adjustedTop) {
-        adjustedTop = true;
+      if (scroller) {
         const scrollerRect = scroller.getBoundingClientRect();
         const targetRect = targetEl.getBoundingClientRect();
         const desiredTop = scrollerRect.top + TARGET_TOP_OFFSET_PX;
         const delta = targetRect.top - desiredTop;
-        const visibleComfortably =
-          targetRect.top >= scrollerRect.top + 32 &&
-          targetRect.top <= scrollerRect.top + Math.min(240, scrollerRect.height * 0.45);
-        if (!visibleComfortably && Math.abs(delta) > 8) {
+        if (Math.abs(delta) > 8) {
           scroller.scrollTo({
             top: Math.max(0, scroller.scrollTop + delta),
             behavior: prefersReducedMotion ? "auto" : "smooth",
           });
-          active.rafId = window.requestAnimationFrame(() => {
-            active.rafId = null;
-            if (active.dismissed || stateRef.current?.key !== active.key) return;
-            active.done = true;
-            active.scrolling = false;
-            setHighlightedTarget({ messageId: active.messageId, key: active.key });
-          });
-          return;
         }
       }
 
       active.done = true;
       active.scrolling = false;
-      setHighlightedTarget({ messageId: active.messageId, key: active.key });
     };
 
-    active.rafId = window.requestAnimationFrame(settleAndHighlight);
+    active.rafId = window.requestAnimationFrame(alignTarget);
   }, [
     entries,
     historyLoading,
@@ -255,7 +235,6 @@ export function useMessageJumpTarget({
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
         cancel();
-        setHighlightedTarget(null);
       } else if (
         viewport.contains(event.target as Node) &&
         ["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End"].includes(event.key)
@@ -274,17 +253,4 @@ export function useMessageJumpTarget({
       document.removeEventListener("keydown", onKeyDown);
     };
   }, [request, viewport]);
-
-  useEffect(() => {
-    if (!highlightedTarget) return;
-    const timer = window.setTimeout(() => {
-      setHighlightedTarget((current) => (current?.key === highlightedTarget.key ? null : current));
-    }, HIGHLIGHT_DURATION_MS);
-    return () => window.clearTimeout(timer);
-  }, [highlightedTarget]);
-
-  return {
-    highlightedMessageId: highlightedTarget?.messageId ?? null,
-    highlightedMessageKey: highlightedTarget?.key ?? null,
-  };
 }
